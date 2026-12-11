@@ -1,117 +1,140 @@
-{%- if comments -%}
-/**
- * Include the Geode headers.
- */
-{% endif -%}
 #include <Geode/Geode.hpp>
-{% if comments %}
-/**
- * Brings cocos2d and all Geode namespaces to the current scope.
- */
-{%- endif %}
+#include <Geode/modify/EditorUI.hpp>
+#include <vector>
+#include <string>
+#include <format>
+
 using namespace geode::prelude;
-{% if comments %}
-/**
- * `$modify` lets you extend and modify GD's classes.
- * To hook a function in Geode, simply $modify the class
- * and write a new function definition with the signature of
- * the function you want to hook.
- *
- * Here we use the overloaded `$modify` macro to set our own class name,
- * so that we can use it for button callbacks.
- *
- * Notice the header being included, you *must* include the header for
- * the class you are modifying, or you will get a compile error.
- *
- * Another way you could do this is like this:
- *
- * struct MyMenuLayer : Modify<MyMenuLayer, MenuLayer> {};
- */
-{%- endif %}
-#include <Geode/modify/MenuLayer.hpp>
-class $modify(MyMenuLayer, MenuLayer) {
-{%- if comments %}
-	/**
-	 * Typically classes in GD are initialized using the `init` function, (though not always!),
-	 * so here we use it to add our own button to the bottom menu.
-	 *
-	 * Note that for all hooks, your signature has to *match exactly*,
-	 * `void init()` would not place a hook!
-	*/
-{%- endif %}
-	bool init() {
-{%- if comments %}
-		/**
-		 * We call the original init function so that the
-		 * original class is properly initialized.
-		 */
-{%- endif %}
-		if (!MenuLayer::init()) {
-			return false;
-		}
-{% if comments %}
-		/**
-		 * You can use methods from the `geode::log` namespace to log messages to the console,
-		 * being useful for debugging and such. See this page for more info about logging:
-		 * https://docs.geode-sdk.org/tutorials/logging
-		*/
-{%- endif %}
-		log::debug("Hello from my MenuLayer::init hook! This layer has {} children.", this->getChildrenCount());
-{% if comments %}
-		/**
-		 * See this page for more info about buttons
-		 * https://docs.geode-sdk.org/tutorials/buttons
-		*/
-{%- endif %}
-		auto myButton = CCMenuItemSpriteExtra::create(
-			CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png"),
-			this,
-{%- if comments %}
-			/**
-			 * Here we use the name we set earlier for our modify class.
-			*/
-{%- endif %}
-			menu_selector(MyMenuLayer::onMyButton)
-		);
-{% if comments %}
-		/**
-		 * Here we access the `bottom-menu` node by its ID, and add our button to it.
-		 * Node IDs are a Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/nodetree
-		*/
-{%- endif %}
-		auto menu = this->getChildByID("bottom-menu");
-		menu->addChild(myButton);
-{% if comments %}
-		/**
-		 * The `_spr` string literal operator just prefixes the string with
-		 * your mod id followed by a slash. This is good practice for setting your own node ids.
-		*/
-{%- endif %}
-		myButton->setID("my-button"_spr);
-{% if comments %}
-		/**
-		 * We update the layout of the menu to ensure that our button is properly placed.
-		 * This is yet another Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/layouts
-		*/
-{%- endif %}
-		menu->updateLayout();
-{% if comments %}
-		/**
-		 * We return `true` to indicate that the class was properly initialized.
-		 */
-{%- endif %}
-		return true;
-	}
-{% if comments %}
-	/**
-	 * This is the callback function for the button we created earlier.
-	 * The signature for button callbacks must always be the same,
-	 * return type `void` and taking a `CCObject*`.
-	*/
-{%- endif %}
-	void onMyButton(CCObject*) {
-		FLAlertLayer::create("Geode", "Hello from my custom mod!", "OK")->show();
-	}
+
+struct DecoElement {
+    int objectID;
+    float offsetX;
+    float offsetY;
+    float rotation;
+    float scaleX;
+    float scaleY;
+    int zLayer;
+    int zOrder;
+    int baseColorID;
+    int detailColorID;
+};
+
+static std::vector<DecoElement> s_copiedStyle;
+
+class $modify(StyleAutoDecoUI, EditorUI) {
+    bool init(LevelEditorLayer* editorLayer) {
+        if (!EditorUI::init(editorLayer)) return false;
+
+        // Кнопка "Запомнить стиль"
+        auto copySprite = CCSprite::createWithSpriteFrameName("GJ_copyBtn_001.png");
+        copySprite->setScale(0.75f);
+        auto copyBtn = CCMenuItemSpriteExtra::create(
+            copySprite,
+            this,
+            menu_selector(StyleAutoDecoUI::onCopyStyle)
+        );
+        copyBtn->setID("copy-deco-style-btn"_spr);
+
+        // Кнопка "Применить стиль"
+        auto applySprite = CCSprite::createWithSpriteFrameName("GJ_paintBtn_001.png");
+        applySprite->setScale(0.75f);
+        auto applyBtn = CCMenuItemSpriteExtra::create(
+            applySprite,
+            this,
+            menu_selector(StyleAutoDecoUI::onApplyStyle)
+        );
+        applyBtn->setID("apply-deco-style-btn"_spr);
+
+        if (auto menu = this->getChildByID("editor-buttons-menu")) {
+            menu->addChild(copyBtn);
+            menu->addChild(applyBtn);
+            menu->updateLayout();
+        }
+
+        return true;
+    }
+
+    void onCopyStyle(CCObject*) {
+        auto selectedObjs = this->getSelectedObjects();
+        if (!selectedObjs || selectedObjs->count() == 0) {
+            FLAlertLayer::create("Ошибка", "Выделите задекорированный блок-образец!", "ОК")->show();
+            return;
+        }
+
+        s_copiedStyle.clear();
+        CCPoint center = this->getGroupCenter(selectedObjs, false);
+
+        for (auto* obj : CCArrayExt<GameObject*>(selectedObjs)) {
+            DecoElement elem;
+            elem.objectID = obj->m_objectID;
+            elem.offsetX = obj->getPositionX() - center.x;
+            elem.offsetY = obj->getPositionY() - center.y;
+            elem.rotation = obj->getRotation();
+            elem.scaleX = obj->getScaleX();
+            elem.scaleY = obj->getScaleY();
+            elem.zLayer = static_cast<int>(obj->m_zLayer);
+            elem.zOrder = obj->m_zOrder;
+
+            elem.baseColorID = obj->m_baseColor ? obj->m_baseColor->m_colorID : 0;
+            elem.detailColorID = obj->m_detailColor ? obj->m_detailColor->m_colorID : 0;
+
+            s_copiedStyle.push_back(elem);
+        }
+
+        Notification::create(
+            std::format("Стиль скопирован ({} элементов)", s_copiedStyle.size()),
+            NotificationIcon::Info
+        )->show();
+    }
+
+    void onApplyStyle(CCObject*) {
+        if (s_copiedStyle.empty()) {
+            FLAlertLayer::create("Ошибка", "Сначала скопируйте стиль с готового блока!", "ОК")->show();
+            return;
+        }
+
+        auto targetObjs = this->getSelectedObjects();
+        if (!targetObjs || targetObjs->count() == 0) {
+            FLAlertLayer::create("Ошибка", "Выделите пустые блоки для декорирования!", "ОК")->show();
+            return;
+        }
+
+        std::string levelString;
+        int blocksDecorated = 0;
+
+        for (auto* target : CCArrayExt<GameObject*>(targetObjs)) {
+            CCPoint targetPos = target->getPosition();
+
+            for (const auto& elem : s_copiedStyle) {
+                float newX = targetPos.x + elem.offsetX;
+                float newY = targetPos.y + elem.offsetY;
+
+                levelString += std::format(
+                    "1,{},2,{},3,{},6,{},21,{},22,{},24,{},25,{},128,{},129,{};",
+                    elem.objectID,
+                    newX,
+                    newY,
+                    elem.rotation,
+                    elem.baseColorID,
+                    elem.detailColorID,
+                    elem.zLayer,
+                    elem.zOrder,
+                    elem.scaleX,
+                    elem.scaleY
+                );
+            }
+            blocksDecorated++;
+        }
+
+        if (!levelString.empty()) {
+            this->onDeleteSelected(nullptr);
+            this->pasteObjects(levelString, false, false);
+            this->updateButtons();
+
+            Notification::create(
+                std::format("Задекорировано блоков: {}", blocksDecorated),
+                NotificationIcon::Success
+            )->show();
+        }
+    }
 };
